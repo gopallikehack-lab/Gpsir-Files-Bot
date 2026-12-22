@@ -8,6 +8,7 @@ import os
 import random
 import re
 import time
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
@@ -18,12 +19,9 @@ app = Flask(__name__)
 
 # ==================== CONFIG (set these as Vercel Environment Variables) ====================
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
-# The deployed DEVE-LOPER value can still contain the previous public handle.
+# The deployed DEVELOPER value can still contain the previous public handle.
 DEVELOPER = "@SeongEra"
 WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
-
-# Comma separated numeric Telegram user IDs, e.g. "8932695749,123456789"
-PREMIUM_USERS = [int(x) for x in os.environ.get("PREMIUM_USERS", "").split(",") if x.strip().isdigit()]
 
 # Comma separated numeric Telegram user IDs allowed to use /admin.
 # Your ID is included by default; add more via the ADMIN_USERS env var.
@@ -35,103 +33,6 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 
 TELEGRAM_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
-
-# ==================== YOUR PREMIUM CUSTOM EMOJI SET ====================
-# key -> (unicode fallback char, custom_emoji_id)
-PREMIUM_EMOJIS = {
-    "heart_black": ("🖤", "5258470752759353832"),
-    "thumbs_up": ("👍", "5217785575536337304"),
-    "memo": ("📝", "5258123719401813951"),
-    "heart_red": ("❤️", "5258033752721884482"),
-    "check": ("✅", "6077838869456227983"),
-    "desktop": ("🖥", "5787638984511328327"),
-    "envelope": ("✉️", "5282927670932287621"),
-    "card_index": ("🗂", "5292165466981147510"),
-    "folder": ("📁", "5998867331554481689"),
-    "floppy": ("💾", "5364222176255813371"),
-    # --- newer batch ---
-    "check_a": ("✔️", "6275845846873412055"),
-    "star_a": ("⭐️", "6276090329296802466"),
-    "star_b": ("⭐️", "6275893435111053023"),
-    "check_b": ("✅", "6276314883071939299"),
-    "star_c": ("⭐️", "6275806917289841253"),
-    "star_d": ("⭐️", "6275929942333068649"),
-    "star_e": ("⭐️", "6275971302868128701"),
-    "star_f": ("⭐️", "6273559403853517250"),
-    "check_c": ("✅", "6276009124350138166"),
-    "check_d": ("✅", "6276254916738552451"),
-    "check_e": ("✅", "6276238759071586100"),
-    "check_f": ("✅", "6276164035230569281"),
-    "check_g": ("✅", "6276173703201952620"),
-    "check_h": ("✅", "6339148111423739788"),
-    "cross_a": ("❌", "6337074299349768690"),
-    "check_i": ("✅", "6276126643245289780"),
-    "check_j": ("✅", "6276090299232031662"),
-    "check_k": ("✅", "6276190011192775282"),
-    "check_l": ("✅", "6276133850200413718"),
-    "check_m": ("✅", "6276265190300325185"),
-    "pink_heart": ("🩷", "6336888383100426308"),
-    "check_n": ("✅", "6338853910458930994"),
-    "cross_b": ("❌", "6337074578522642080"),
-    "cross_c": ("❌", "6275999280285094803"),
-    "cross_d": ("❌", "6273865673676428425"),
-    "cross_e": ("❌", "6276115154207774402"),
-    "cross_f": ("❌", "6276025694333966034"),
-    "cross_g": ("❌", "6276272470269891500"),
-    "warning_a": ("⚠️", "6337081377455872512"),
-    "warning_b": ("⚠️", "6275791747465352530"),
-    "warning_c": ("⚠️", "6276132901012640832"),
-    "chart": ("📊", "6336963167070984229"),
-    "businessman": ("👨‍💼", "6275873639606785095"),
-    "money_bag": ("💰", "6338884189978367024"),
-    "money_mouth_a": ("🤑", "6275881112849880302"),
-    "money_wings_a": ("💸", "6276028580551987901"),
-    "money_wings_b": ("💸", "6337027711839508720"),
-    "starstruck": ("🤩", "6336565697912510423"),
-    "dollar": ("💵", "6336788658254780641"),
-    "money_mouth_b": ("🤑", "6339054416712177543"),
-    "heart_a": ("❤️", "6276172887158166707"),
-    "heart_b": ("❤️", "6276220934957307252"),
-    "heart_c": ("❤", "6275902922693808220"),
-    "sparkle_heart": ("💖", "6275840074437366659"),
-    "heart_fire": ("❤️‍🔥", "6276189409897353982"),
-    "heart_d": ("❤️", "6276135473698051177"),
-    "devil": ("😈", "6336780965968353744"),
-    "zap": ("⚡️", "6336932114457435936"),
-    "angry": ("😡", "6336770640866973087"),
-    "cat_a": ("🐱", "6339091748567915249"),
-    "gift_a": ("🎁", "6338851110140254471"),
-    "bat_a": ("🦇", "6336723164298483006"),
-    "bat_b": ("🦇", "6339164578328352187"),
-    "bat_c": ("🦇", "6336900838505583774"),
-    "bat_d": ("🦇", "6336641766078290717"),
-    "bat_e": ("🦇", "6336603867286870404"),
-    "cat_b": ("😺", "6339215031309178286"),
-    "cat_c": ("😺", "6336818912004412825"),
-    "cat_d": ("😺", "6336877229070360017"),
-    "rocket_a": ("🚀", "6276279784599196845"),
-    "rocket_b": ("🚀", "6276311855119994929"),
-    "check_o": ("✔️", "6276282773896434467"),
-    "rocket_c": ("🚀", "6276327209628078918"),
-    "cart": ("🛒", "6275872969591887000"),
-    "gift_b": ("🎁", "6276134137963222688"),
-    "gift_c": ("🎁", "6276192588173154244"),
-    "check_p": ("✅", "6276085720796893665"),
-    "link_icon": ("🔗", "6275878213746955453"),
-    "star_g": ("⭐", "6275781881925473305"),
-    "star_h": ("⭐", "6275815429915022612"),
-    "star_i": ("⭐", "6276191574560871499"),
-    "postal_horn": ("📯", "6276242985319403942"),
-    "check_q": ("✔️", "6276239815633540328"),
-    "radio_a": ("🔘", "6276241469195949589"),
-    "radio_b": ("🔘", "6275811074818184964"),
-    "radio_c": ("🔘", "6276005757095776702"),
-    "star_j": ("⭐", "6276302328882533160"),
-    "party": ("🎉", "6276010683423265379"),
-    "record_btn": ("⏺", "6276258146553959491"),
-    "arrow_right": ("➡️", "6336820492552377728"),
-    "question": ("❓", "6336612732099368492"),
-}
 
 # ==================== REQUIRED CHANNEL / CHAT (force-join) ====================
 # Keep the existing IDs and destinations. Membership checks need bot admin rights.
@@ -343,10 +244,6 @@ def handle_join_request(jr):
 
 
 # ==================== HELPERS ====================
-def is_premium(user_id):
-    return int(user_id) in PREMIUM_USERS
-
-
 def is_admin(user_id):
     return int(user_id) in ADMIN_USERS
 
@@ -370,48 +267,6 @@ def utf16_len(s):
     (like 👍 🖤 📝) are surrogate pairs = 2 units, not 1. Getting this
     wrong is what causes 'Entity beginning at utf-16 offset...' crashes."""
     return len(s.encode("utf-16-le")) // 2
-
-
-def compose(*segments):
-    """
-    Build a (text, entities) pair from segments. Because a message using
-    custom_emoji entities can't ALSO use parse_mode (Telegram rejects the
-    combination), any bold/code formatting here must be its own entity too
-    -- plain "<b>" tags would just show up as literal text.
-
-    Each segment is either:
-      - a plain string (sent as-is, no markup interpretation happens)
-      - ("bold", text) to bold that text
-      - ("code", text) for monospace
-      - (emoji_key,) to insert a premium custom emoji from PREMIUM_EMOJIS
-    """
-    full_text = ""
-    entities = []
-    for seg in segments:
-        if isinstance(seg, tuple):
-            if seg[0] in ("bold", "code"):
-                kind, inner_text = seg
-                offset = utf16_len(full_text)
-                length = utf16_len(inner_text)
-                entities.append({"type": kind, "offset": offset, "length": length})
-                full_text += inner_text
-            else:
-                emoji_key = seg[0]
-                char, custom_id = PREMIUM_EMOJIS[emoji_key]
-                offset = utf16_len(full_text)
-                length = utf16_len(char)
-                entities.append(
-                    {
-                        "type": "custom_emoji",
-                        "offset": offset,
-                        "length": length,
-                        "custom_emoji_id": custom_id,
-                    }
-                )
-                full_text += char
-        else:
-            full_text += seg
-    return full_text, entities
 
 
 def esc(s):
@@ -542,23 +397,15 @@ def plain_buttons(rows):
     # The raw link remains visible in the message on older Bot API versions.
     result = []
     for row in rows:
-        converted = [
-            {k: v for k, v in b.items() if k not in ("style", "icon_custom_emoji_id")}
-            for b in row
-            if "copy_text" not in b
-        ]
+        converted = [{k: v for k, v in b.items() if k != "style"} for b in row if "copy_text" not in b]
         if converted:
             result.append(converted)
     return result
 
 
-def send_message(
-    chat_id, text, *, edit=None, rows=None, entities=None, parse_mode="HTML", timeout=12, reply_hint=None
-):
+def send_message(chat_id, text, *, edit=None, rows=None, parse_mode="HTML", timeout=12, reply_hint=None):
     payload = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
-    if entities:
-        payload["entities"] = entities
-    elif parse_mode:
+    if parse_mode:
         payload["parse_mode"] = parse_mode
     if reply_hint:
         payload["reply_markup"] = {"force_reply": True, "input_field_placeholder": reply_hint}
@@ -588,18 +435,9 @@ def send_message(
         ):
             payload.pop("message_id", None)
             result = submit()
-    if result.get("error_code") == 400 and (entities or rows):
-        # Keep the colored buttons if only the custom emoji were rejected.
-        if entities:
-            payload["entities"] = [e for e in entities if e["type"] != "custom_emoji"]
-            result = submit()
-        if (
-            rows
-            and result.get("error_code") == 400
-            and "not modified" not in result.get("description", "").lower()
-        ):
-            payload["reply_markup"] = {"inline_keyboard": plain_buttons(rows)}
-            result = submit()
+    if rows and result.get("error_code") == 400:
+        payload["reply_markup"] = {"inline_keyboard": plain_buttons(rows)}
+        result = submit()
         if "message is not modified" in result.get("description", "").lower():
             return {"ok": True}
     return result
@@ -776,10 +614,9 @@ def refund_view(kind, owner, ident, view):
             entry["viewers"].remove(view)
             entry["view_count"] = max(0, entry.get("view_count", 0) - 1)
 
-    try:
+    # The owner may have removed this link during delivery.
+    with suppress(Notice):
         update_entry(kind, owner, ident, refund)
-    except Notice:
-        pass  # The owner removed this link during delivery.
 
 
 def media_caption(entry):
@@ -864,6 +701,229 @@ def get_ticket(uid, purpose, token):
     return take_once(f"ui:{uid}:{purpose}:{token}")
 
 
+# ------------------------- Private bot settings -------------------------------
+# New settings live in their own key. Missing settings use safe defaults.
+OPTIONS_KEY = "seongera:vault:settings:v1"
+DEFAULTS = {
+    "groups": False,
+    "allowed_groups": {},
+    "reactions": "big",
+    "reaction": "fire",
+    "rich": True,
+    "joins": True,
+    "uploads": True,
+    "delivery": True,
+}
+SWITCHES = {
+    "uploads": "File uploads",
+    "delivery": "Link delivery",
+    "joins": "Join checks",
+    "rich": "Rich posts",
+    "groups": "Selected groups",
+}
+REACTIONS = {"fire": "🔥", "heart": "❤", "like": "👍", "party": "🎉", "clap": "👏", "bolt": "⚡"}
+SIZES = {"big": "Large", "normal": "Normal", "off": "Off"}
+
+
+def bot_options():
+    opts = {**DEFAULTS, **read(OPTIONS_KEY, dict)}
+    if any(type(opts[key]) is not bool for key in SWITCHES) or not isinstance(opts["allowed_groups"], dict):
+        raise StorageError("Invalid settings")
+    if opts["reactions"] not in SIZES or opts["reaction"] not in REACTIONS:
+        raise StorageError("Invalid reaction preference")
+    return opts
+
+
+def is_private(message, callback=None):
+    if not isinstance(message, dict):
+        return False
+    chat = message.get("chat") or {}
+    sender = (callback or message).get("from") or {}
+    return (
+        isinstance(chat, dict)
+        and isinstance(sender, dict)
+        and chat.get("type", "private") == "private"
+        and isinstance(chat.get("id"), int)
+        and chat["id"] > 0
+        and chat["id"] == sender.get("id")
+    )
+
+
+def group_shortcut(message, update_id):
+    """Only a literal /vault@BotName in an opted-in group can produce a reply."""
+    chat = message.get("chat") or {}
+    sender = message.get("from") or {}
+    if (
+        not isinstance(chat, dict)
+        or chat.get("type") not in ("group", "supergroup")
+        or not isinstance(chat.get("id"), int)
+        or chat["id"] >= 0
+        or not isinstance(sender, dict)
+        or not sender.get("id")
+        or sender.get("is_bot")
+    ):
+        return
+    if any(
+        field in message
+        for field in (
+            *MEDIA,
+            "animation",
+            "video_note",
+            "sticker",
+            "caption",
+            "media_group_id",
+            "forward_origin",
+            "forward_date",
+            "forward_from",
+            "forward_from_chat",
+            "forward_sender_name",
+            "is_automatic_forward",
+            "sender_chat",
+            "via_bot",
+        )
+    ):
+        return
+    match = re.fullmatch(r"/vault@([a-zA-Z0-9_]{5,32})", (message.get("text") or "").strip(), re.I)
+    if not match:
+        return
+    options = bot_options()
+    if not options["groups"] or str(chat["id"]) not in options["allowed_groups"]:
+        return
+    name = get_me_username()
+    if match[1].casefold() != name.casefold() or is_duplicate_update(update_id):
+        return
+    payload = {
+        "chat_id": chat["id"],
+        "text": "SeongEra File Vault",
+        "disable_notification": True,
+        "reply_markup": {
+            "inline_keyboard": [[url_btn("Open privately ↗", f"https://t.me/{name}?start=menu")]]
+        },
+    }
+    if message.get("is_topic_message") and message.get("message_thread_id"):
+        payload["message_thread_id"] = message["message_thread_id"]
+    tg("sendMessage", payload)
+
+
+def react_to_save(message, options):
+    """Best effort only. One standard reaction per private upload or album."""
+    if options["reactions"] == "off" or not is_private(message) or not message.get("message_id"):
+        return
+    chat_id = message["chat"]["id"]
+    if message.get("media_group_id"):
+        try:
+            album = str(message["media_group_id"])[:64]
+            if redis_command("SET", f"ui:{chat_id}:react:{album}", "1", "NX", "EX", 600) != "OK":
+                return
+        except StorageError:
+            return
+    tg(
+        "setMessageReaction",
+        {
+            "chat_id": chat_id,
+            "message_id": message["message_id"],
+            "reaction": [{"type": "emoji", "emoji": REACTIONS[options["reaction"]]}],
+            "is_big": options["reactions"] == "big",
+        },
+        timeout=3,
+    )
+
+
+def post_blocks(body):
+    """A small authoring syntax. Never treat the author's input as raw HTML."""
+    blocks = []
+    in_list = False
+    for line in body.splitlines():
+        line = line.strip()
+        if line.startswith(("- ", "* ")):
+            if not in_list:
+                blocks.append("<ul>")
+                in_list = True
+            blocks.append(f"<li>{esc(line[2:])}</li>")
+            continue
+        if in_list:
+            blocks.append("</ul>")
+            in_list = False
+        if line.startswith("## "):
+            blocks.append(f"<h3>{esc(line[3:])}</h3>")
+        elif line.startswith("> "):
+            blocks.append(f"<blockquote><p>{esc(line[2:])}</p></blockquote>")
+        elif line:
+            blocks.append(f"<p>{esc(line)}</p>")
+    if in_list:
+        blocks.append("</ul>")
+    return "".join(blocks)
+
+
+def send_post(chat_id, title, body, *, rich, rows=None, link="", timeout=10):
+    """Native rich posts with a regular HTML fallback on explicit rejection."""
+    title = short(title, 110)
+    footer = f"Powered by {DEVELOPER}"
+    if rich:
+        paragraphs = post_blocks(body)
+        url = f'<p><a href="{html.escape(link, quote=True)}">Open in Telegram ↗</a></p>' if link else ""
+        document = f"<h2>{esc(title)}</h2>{paragraphs}{url}<hr/><footer>{esc(footer)}</footer>"
+        payload = {"chat_id": chat_id, "rich_message": {"html": document}}
+        if rows:
+            payload["reply_markup"] = {"inline_keyboard": rows}
+        result = tg("sendRichMessage", payload, timeout=timeout)
+        # A timeout can mean the post was already delivered. Never send twice.
+        if result.get("ok") or result.get("error_code") not in (400, 404):
+            return result
+    text = f"<b>{esc(title)}</b>\n\n{esc(body)}"
+    if link:
+        text += f"\n\n{esc(link)}"
+    return send_message(chat_id, text + f"\n\n<i>{esc(footer)}</i>", rows=rows, timeout=timeout)
+
+
+PUBLIC_COMMANDS = {
+    "start": "Open your file vault",
+    "list": "Your files",
+    "search": "Find a file or batch",
+    "upload": "Save a new file",
+    "batch": "Build or edit a batch",
+    "mybatch": "Your batches",
+    "newbatch": "Start a new batch",
+    "editbatch": "Edit a batch",
+    "contents": "List files in a batch",
+    "addbatch": "Add a file to a batch",
+    "share": "Make a shareable post",
+    "link": "Open link settings",
+    "setexpiry": "Set a time limit",
+    "removeexpiry": "Remove the time limit",
+    "setviews": "Set a view limit",
+    "removeviews": "Remove the view limit",
+    "stats": "Vault statistics",
+    "community": "Community links",
+    "help": "Commands and tips",
+    "cancel": "Cancel your current draft",
+}
+ADMIN_COMMANDS = {
+    "admin": "Admin panel",
+    "settings": "Vault settings",
+    "groups": "Manage group silence",
+    "reactions": "Choose upload reactions",
+    "studio": "Post studio",
+    "post": "Create a rich post",
+    "users": "Recent users",
+    "newtext": "Create a text link",
+    "broadcast": "Preview an announcement",
+    "adminhelp": "All admin commands",
+    "syncmenu": "Refresh private command menus",
+}
+PROMPTS = {
+    "newtext": ("Create a note", "Reply with the text to save and share."),
+    "post": (
+        "Create a post",
+        "Reply with a title on line one, then your message. Use these optional line prefixes for rich posts.\n\n## Heading\n- List item\n> Quote\n\nYou’ll see a private preview.",
+    ),
+    "broadcast": ("Prepare a broadcast", "Reply with the announcement. Review it before sending."),
+    "account": ("Find a user", "Reply with a numeric user ID."),
+    "lookup": ("Find a link", "Reply with its file or batch ID."),
+    "share": ("Share post", "Reply with a file or batch ID from your vault."),
+}
+
+
 class Vault:
     """One Telegram interaction. Button navigation edits the same message."""
 
@@ -873,9 +933,10 @@ class Vault:
         self.uid = str(user_id)
         self.edit = edit
         self.admin = is_admin(user_id)
+        self.options = bot_options()
 
-    def show(self, text, rows=None, entities=None):
-        result = send_message(self.chat_id, text, edit=self.edit, rows=rows, entities=entities)
+    def show(self, text, rows=None):
+        result = send_message(self.chat_id, text, edit=self.edit, rows=rows)
         if not result.get("ok"):
             app.logger.warning("Telegram could not display menu (%s)", result.get("error_code"))
             if result.get("error_code") == 400:
@@ -918,28 +979,27 @@ class Vault:
     def home(self):
         fk, bk = f"files:{self.uid}", f"batches:{self.uid}"
         _, records = snapshot({fk: list, bk: list})
-        text, entities = compose(
-            ("folder",),
-            "  ",
-            ("bold", "SeongEra File Vault"),
-            "\n\n",
-            ("bold", count_label(records[fk], "file", "files")),
-            "    ·    ",
-            ("bold", count_label(records[bk], "batch", "batches")),
-            "\n",
-            "Send or forward a file to get a share link. Group several files into one batch.\n\n",
-            ("heart_black",),
-            f"  Powered by {DEVELOPER}",
+        text = (
+            "📁  <b>SeongEra File Vault</b>\n"
+            f"<b>{count_label(records[fk], 'file', 'files')}</b>    ·    "
+            f"<b>{count_label(records[bk], 'batch', 'batches')}</b>\n\n"
         )
+        if self.options["uploads"] or self.admin:
+            text += "Send a file here for an instant link. Use a batch to share several files together."
+        else:
+            text += "New uploads are paused. You can still manage your saved files."
+        if not self.options["delivery"]:
+            text += "\n\nShared link delivery is paused."
+        text += f"\n\n<i>Powered by {DEVELOPER}</i>"
         rows = [
             [btn("📁 My files", "list", "primary"), btn("📦 My batches", "mybatch", "primary")],
             [btn("＋ New batch", "newbatch"), btn("↑ Save a file", "upload")],
-            [btn("📊 Stats", "stats"), btn("❔ Help", "help")],
-            [btn("SeongEra Community", "community")],
+            [btn("🔎 Search", "search"), btn("📊 Stats", "stats")],
+            [btn("Community", "community"), btn("Help & commands", "help")],
         ]
         if self.admin:
-            rows.append([btn("⚙ Admin panel", "admin")])
-        self.show(text, rows, entities)
+            rows.append([btn("⚙ Admin panel", "admin", "primary")])
+        self.show(text, rows)
 
     def info(self, page):
         if page == "community":
@@ -958,6 +1018,8 @@ class Vault:
                 [[btn("Refresh", "stats")], back()],
             )
         elif page == "upload":
+            if not self.options["uploads"] and not self.admin:
+                return self.notice("New uploads are temporarily paused. Your existing files are still here.")
             self.show(
                 "📥 <b>Save a file</b>\n\nUse the attachment button or forward a message here. "
                 "I accept documents, photos, videos, audio and voice notes.\n\n"
@@ -972,7 +1034,10 @@ class Vault:
                 "<b>Manage files</b>\n/list · Browse files\n/search <code>words</code> · Find an item\n/link <code>ID</code> · Open a saved link\n"
                 "/delete <code>ID</code> · Review one deletion\n/clear · Review all files before deleting\n\n"
                 "<b>Share a collection</b>\n/batch · Create or edit a batch\n/mybatch · View your batches\n"
-                "/cancel · Discard the current draft\n\n"
+                "/newbatch · Start a batch\n/editbatch <code>ID</code> · Edit files\n"
+                "/share <code>ID</code> · Make a share post\n/cancel · Discard a draft\n\n"
+                "<b>Link controls</b>\n/setexpiry <code>ID 2h</code> · /removeexpiry <code>ID</code>\n"
+                "/setviews <code>ID 5</code> · /removeviews <code>ID</code>\n\n"
                 "Expiry and view limits apply to each link separately. Set them on a batch to limit that batch.",
                 [
                     [btn("Save a file", "upload"), btn("Batches", "batch")],
@@ -1112,6 +1177,8 @@ class Vault:
         key = f"{kind}:{ident}"
         rows = [share_row(link)]
         if owner == self.uid:
+            rows.append([btn("Create share post", f"share:{key}")])
+        if owner == self.uid:
             if kind == "f":
                 rows.append([btn("＋ Add to batch", f"choose:{ident}:0")])
             else:
@@ -1161,7 +1228,13 @@ class Vault:
         buttons = [btn(name, f"{mode}:{key}:{preset}") for name, preset in choices]
         self.show(
             f"<b>{title}</b>\n{esc(short(label(kind, entry), 64))}\n\n{desc}",
-            [buttons[:2], buttons[2:], [btn(remove, f"{mode}:{key}:remove")], back(f"open:{key}")],
+            [
+                buttons[:2],
+                buttons[2:],
+                [btn("Custom value", f"custom:{mode}:{key}")],
+                [btn(remove, f"{mode}:{key}:remove")],
+                back(f"open:{key}"),
+            ],
         )
 
     def confirm_delete(self, kind, ident=""):
@@ -1396,6 +1469,8 @@ class Vault:
 
     # --------------------------- Shared links ---------------------------------
     def receive(self, payload):
+        if not self.options["delivery"] and not self.admin:
+            raise Notice("Shared link delivery is paused. Try this link later. No view was used.")
         kind, ident = ("b", payload[6:]) if payload.startswith("batch_") else ("f", payload)
         owner = owner_for(kind, ident)
         entry, view = reserve_view(kind, owner, ident, self.user_id)
@@ -1415,6 +1490,9 @@ class Vault:
         )
 
     def resume_delivery(self, token):
+        if not self.options["delivery"] and not self.admin:
+            # Preserve the original button and unused ticket while paused.
+            return send_message(self.chat_id, "Delivery is paused. Try Continue again when it resumes.")
         progress = get_ticket(self.uid, "more", token)
         owner, entry = lookup("b", progress["id"])
         if expired(entry) or progress["view"] not in entry.get("viewers", []):
@@ -1477,16 +1555,231 @@ class Vault:
         _, data = snapshot({"all_users": dict, "files_index": dict, "batches_index": dict})
         users = data["all_users"]
         uploaders = sum(bool(u.get("upload_count")) for u in users.values())
-        premium = sum(is_premium(uid) for uid in users if uid.isdigit())
+        today = now().date().isoformat()
+        active = sum((u.get("last_seen") or "")[:10] == today for u in users.values())
         self.show(
             f"⚙ <b>SeongEra Admin</b>\n\n"
-            f"Users   <b>{len(users):,}</b>\nUploaders   <b>{uploaders:,}</b>\nPremium   <b>{premium:,}</b>\n\n"
-            f"Files   <b>{len(data['files_index']):,}</b>\nBatches   <b>{len(data['batches_index']):,}</b>",
+            f"<b>{len(users):,}</b> users    ·    <b>{active:,}</b> active today (UTC)\n"
+            f"<b>{uploaders:,}</b> uploaders    ·    <b>{len(data['files_index']):,}</b> files"
+            f"    ·    <b>{len(data['batches_index']):,}</b> batches\n\n"
+            f"Groups   <b>{self.group_summary()}</b>\nUpload reactions   <b>{self.reaction_summary()}</b>",
             [
-                [btn("Recent users", "users:0", "primary")],
+                [btn("Bot settings", "settings", "primary"), btn("Groups", "groups", "primary")],
+                [btn("Recent users", "users:0"), btn("Find user", "prompt:account")],
+                [btn("Find link", "prompt:lookup"), btn("New note", "prompt:newtext")],
+                [btn("Post studio", "studio"), btn("Broadcast", "prompt:broadcast")],
                 [btn("Commands", "adminhelp"), btn("Refresh", "admin")],
                 back(),
             ],
+        )
+
+    def group_summary(self):
+        count = count_label(self.options["allowed_groups"], "group", "groups")
+        return f"Tagged only · {count}" if self.options["groups"] else "Silent"
+
+    def reaction_summary(self):
+        mode = self.options["reactions"]
+        return "Off" if mode == "off" else f"{SIZES[mode]}  {REACTIONS[self.options['reaction']]}"
+
+    def update_options(self, **updates):
+        self.require_admin()
+
+        def store(state):
+            prefs = state[OPTIONS_KEY]
+            if updates.get("groups") and not prefs.get("allowed_groups"):
+                raise Notice("Choose a group in /groups before enabling the shortcut.")
+            prefs.update(updates)
+            return {**DEFAULTS, **prefs}
+
+        self.options = change({OPTIONS_KEY: dict}, store)
+
+    def control_panel(self):
+        self.require_admin()
+
+        def toggle(name):
+            enabled = self.options[name]
+            value = "off" if enabled else "on"
+            return btn(f"{SWITCHES[name]} · {'On' if enabled else 'Off'}", f"switch:{name}:{value}")
+
+        self.show(
+            "⚙ <b>Bot settings</b>\n\n"
+            "Changes apply to everyone using the vault. Tap a switch to change it. "
+            "Pausing uploads or delivery keeps all stored files and links.\n\n"
+            f"Group messages   <b>{self.group_summary()}</b>\n"
+            f"Private reactions   <b>{self.reaction_summary()}</b>",
+            [
+                [toggle("uploads"), toggle("delivery")],
+                [toggle("joins"), toggle("rich")],
+                [btn("Group rules", "groups"), btn("Reactions", "reactions")],
+                [btn("Sync Telegram / menu", "syncmenu", "primary")],
+                back("admin", "‹ Admin"),
+            ],
+        )
+
+    def switch(self, name, value, confirm=False):
+        self.require_admin()
+        if name not in SWITCHES or value not in ("on", "off"):
+            raise Notice("Choose on or off in /settings.")
+        if name == "joins" and value == "off" and not confirm:
+            return self.show(
+                "<b>Turn off join checks?</b>\n\nAnyone with a link could open it without joining. "
+                "Expiry and view limits would still apply.",
+                [
+                    [btn("Keep checks", "settings", "primary")],
+                    [btn("Turn off checks", "confirmjoins", "danger")],
+                ],
+            )
+        self.update_options(**{name: value == "on"})
+        if name == "groups":
+            return self.group_panel()
+        self.control_panel()
+
+    def reaction_panel(self, args=()):
+        self.require_admin()
+        if args:
+            if len(args) > 2 or args[0] not in SIZES or (len(args) == 2 and args[1] not in REACTIONS):
+                raise Notice("Use /reactions off, /reactions normal or /reactions big fire.")
+            self.update_options(
+                reactions=args[0], reaction=args[1] if len(args) == 2 else self.options["reaction"]
+            )
+        mode, chosen = self.options["reactions"], self.options["reaction"]
+        icons = [
+            btn(
+                f"{emoji} {name.title()}",
+                f"react:{mode if mode != 'off' else 'big'}:{name}",
+                "primary" if chosen == name and mode != "off" else None,
+            )
+            for name, emoji in REACTIONS.items()
+        ]
+        modes = [
+            btn(SIZES[m], f"react:{m}:{chosen}", "success" if mode == m else None) for m in ("big", "normal")
+        ]
+        self.show(
+            f"<b>Upload reactions</b>   ·   {self.reaction_summary()}\n\n"
+            "One reaction after a successful private upload. Albums get one reaction. "
+            "Pick an emoji to turn reactions on. Telegram controls animation playback.",
+            [
+                modes,
+                icons[:2],
+                icons[2:4],
+                icons[4:],
+                [btn("Turn off", f"react:off:{chosen}")],
+                back("settings", "‹ Settings"),
+            ],
+        )
+
+    def group_panel(self, page=0):
+        self.require_admin()
+        groups = self.options["allowed_groups"]
+        chunk, page, pages = window(list(groups.items()), page, 5)
+        text = f"<b>Group rules</b>   ·   {self.group_summary()}\n\n"
+        text += (
+            "Photos, files, forwards and conversations are always ignored. "
+            "Join requests are handled silently.\n\n"
+        )
+        rows = []
+        if self.options["groups"]:
+            shortcut = "/vault@BotUsername"
+            with suppress(Notice):
+                shortcut = "/vault@" + get_me_username()
+            text += f"Only <code>{esc(shortcut)}</code> can open the private vault from a selected group."
+            rows.append([btn("Silence all groups", "switch:groups:off", "danger")])
+            if shortcut != "/vault@BotUsername":
+                rows.append([{"text": "Copy shortcut", "copy_text": {"text": shortcut}}])
+        else:
+            text += (
+                "All group replies are off. To allow a private vault shortcut, "
+                "choose a group and tap Enable selected groups."
+            )
+            if groups:
+                rows.append([btn("Enable selected groups", "switch:groups:on", "success")])
+        rows.append([btn("＋ Choose a group", "groupselect", "primary")])
+        if groups:
+            text += f"\n\n<b>Selected groups</b>   ·   {len(groups)}\nTap a group to remove its shortcut."
+        for ident, title in chunk:
+            rows.append([btn("− " + short(title, 26), f"groupremove:{ident}")])
+        rows.extend(nav(page, pages, "grouppage"))
+        rows.append(back("admin", "‹ Admin"))
+        self.show(text, rows)
+
+    def select_group(self):
+        self.require_admin()
+        request_id = int.from_bytes(os.urandom(4), "big") & 0x7FFFFFFF
+        redis_set(f"ui:{self.uid}:groupselect:{request_id}", encode({"picker": True}), ttl=300)
+        request_chat = {
+            "request_id": request_id,
+            "chat_is_channel": False,
+            "bot_is_member": True,
+            "request_title": True,
+        }
+        result = tg(
+            "sendMessage",
+            {
+                "chat_id": self.chat_id,
+                "text": "Choose a group where the bot is already a member. "
+                "This won’t grant new admin rights. Use /groups to return.",
+                "reply_markup": {
+                    "keyboard": [
+                        [{"text": "Choose group", "request_chat": request_chat}],
+                        [{"text": "/groups"}],
+                    ],
+                    "resize_keyboard": True,
+                    "one_time_keyboard": True,
+                },
+            },
+        )
+        if not result.get("ok"):
+            self.notice("Use /groups add followed by the numeric group ID.")
+
+    def shared_group(self, shared):
+        self.require_admin()
+        get_ticket(self.uid, "groupselect", str(shared.get("request_id", "")))
+        return self.edit_group("add", str(shared.get("chat_id", "")), shared.get("title"))
+
+    def edit_group(self, operation, gid, title=None):
+        self.require_admin()
+        if not re.fullmatch(r"-[1-9][0-9]{0,17}", gid) or operation not in ("add", "remove"):
+            raise Notice("Use /groups add or /groups remove followed by the negative group ID.")
+        if operation == "add" and not title:
+            chat = tg("getChat", {"chat_id": int(gid)}).get("result") or {}
+            if str(chat.get("id")) != gid or chat.get("type") not in ("group", "supergroup"):
+                raise Notice("I couldn’t confirm that group. Try Choose a group in /groups.")
+            title = chat.get("title") or gid
+
+        def edit(state):
+            prefs = state[OPTIONS_KEY]
+            groups = prefs.setdefault("allowed_groups", {})
+            if operation == "add":
+                groups[gid] = short(title, 64)
+            else:
+                groups.pop(gid, None)
+                if not groups:
+                    prefs["groups"] = False
+            return {**DEFAULTS, **prefs}
+
+        self.options = change({OPTIONS_KEY: dict}, edit)
+        self.group_panel()
+
+    def sync_menu(self):
+        self.require_admin()
+
+        # Install user commands only in private chats, admin commands only in
+        # this admin's private chat. Other admins can sync their own menu.
+        def install(scope, commands):
+            payload = {
+                "scope": scope,
+                "commands": [{"command": k, "description": v} for k, v in commands.items()],
+            }
+            return tg("setMyCommands", payload).get("ok")
+
+        public = install({"type": "all_private_chats"}, PUBLIC_COMMANDS)
+        mine = install({"type": "chat", "chat_id": self.user_id}, {**ADMIN_COMMANDS, **PUBLIC_COMMANDS})
+        self.show(
+            "<b>Telegram command menu</b>\n\n"
+            f"Private chats   {'Updated' if public else 'Retry needed'}\n"
+            f"Your admin menu   {'Updated' if mine else 'Retry needed'}\n\n"
+            "Each admin can run /syncmenu in their own private chat.",
+            [[btn("Sync again", "syncmenu")], back("settings", "‹ Settings")],
         )
 
     def users(self, page):
@@ -1535,26 +1828,149 @@ class Vault:
         self.require_admin()
         self.show(
             "<b>Admin commands</b>\n\n"
-            "<code>/adminfiles USER_ID</code>\n<code>/adminbatches USER_ID</code>\n\n"
-            "<code>/setexpiry ID 2h</code>\n<code>/removeexpiry ID</code>\n"
-            "<code>/setviews ID 5</code>\n<code>/removeviews ID</code>\n<code>/linkviewers ID</code>\n\n"
-            "<code>/newtext Message</code> · Create a note link\n"
-            "<code>/broadcast Message</code> · Review before sending\n\n"
-            "Use a file or batch ID from its detail screen. Durations accept m, h or d.",
-            [back("admin", "‹ Admin")],
+            "<b>Manage the vault</b>\n/settings · All switches\n/syncmenu · Telegram command menu\n"
+            "<code>/uploads on</code> · <code>/delivery on</code>\n"
+            "<code>/joins on</code> · <code>/richposts on</code>\nUse off to disable a switch.\n\n"
+            "<b>Group rules</b>\n/groups · Select groups\n"
+            "<code>/groups add ID</code> · <code>/groups remove ID</code>\n"
+            "<code>/groups on</code> · <code>/groups off</code>\n\n"
+            "<b>Private upload reactions</b>\n<code>/reactions big fire</code>\n"
+            "Choose big, normal or off. Emoji choices are fire, heart, like, party, clap and bolt.\n\n"
+            "<b>People and links</b>\n/users · Recent users\n<code>/user USER_ID</code>\n"
+            "<code>/adminfiles USER_ID</code>\n<code>/adminbatches USER_ID</code>\n"
+            "<code>/linkviewers ID</code>\n<code>/setexpiry ID 2h</code> · <code>/removeexpiry ID</code>\n"
+            "<code>/setviews ID 5</code> · <code>/removeviews ID</code>\n\n"
+            "<b>Posts</b>\n/studio · Private composer\n/post · Title and message\n"
+            "<code>/newtext Message</code> · Share a note\n"
+            "<code>/broadcast Message</code> · Review a broadcast",
+            [[btn("Settings", "settings"), btn("Post studio", "studio")], back("admin", "‹ Admin")],
         )
 
-    def preview_broadcast(self, text):
+    def prompt(self, kind):
+        if kind not in PROMPTS:
+            raise Notice("Choose a tool from the menu.")
+        if kind != "share":
+            self.require_admin()
+        title, description = PROMPTS[kind]
+        send_message(self.chat_id, f"{title}\n\n{description}", reply_hint=title, parse_mode=None)
+
+    def custom_prompt(self, mode, kind, ident):
+        owner, _ = lookup(kind, ident)
+        self.authorize(owner)
+        value = "a duration such as 45m or 3d" if mode == "expiry" else "the maximum number of views"
+        send_message(
+            self.chat_id,
+            f"Reply with {value}.\n\n/{'setexpiry' if mode == 'expiry' else 'setviews'} {ident}",
+            reply_hint="Duration" if mode == "expiry" else "Total views",
+            parse_mode=None,
+        )
+
+    def reply(self, prompt, text):
+        if prompt == SEARCH_PROMPT:
+            self.search(text)
+            return True
+        for action, (title, description) in PROMPTS.items():
+            if prompt == f"{title}\n\n{description}":
+                self.command({"account": "user", "lookup": "link"}.get(action, action), text)
+                return True
+        match = re.fullmatch(r"Reply with [^\n]+\.\n\n/(setexpiry|setviews) ([A-Za-z0-9_-]{1,32})", prompt)
+        if match:
+            self.command(match[1], f"{match[2]} {text}")
+            return True
+        return False
+
+    def studio(self):
         self.require_admin()
-        if not text or utf16_len(text) > 4000:
-            raise Notice("Use /broadcast followed by up to 4,000 characters.")
-        users = list(read("all_users", dict))
+        style = "Native rich posts" if self.options["rich"] else "Classic formatting"
+        self.show(
+            f"<b>Post studio</b>\n{style}\n\n"
+            "Create a private post you can forward, save text as a link or prepare a broadcast. "
+            "Broadcasts always need confirmation.",
+            [
+                [btn("Compose post", "prompt:post", "primary")],
+                [btn("Note link", "prompt:newtext"), btn("Share a file", "prompt:share")],
+                [btn("Broadcast", "prompt:broadcast"), btn("Post settings", "settings")],
+                back("admin", "‹ Admin"),
+            ],
+        )
+
+    def share_post(self, kind, ident):
+        owner, entry = lookup(kind, ident)
+        self.authorize(owner, owner_only=True)
+        check_access(entry)
+        link = share_link(kind, ident)
+        title = short(label(kind, entry), 92)
+        if kind == "f":
+            if entry.get("type") == "text":
+                # Don't expose note text or a caption before the recipient opens the link.
+                title = "Shared note"
+                body = "Open this note in SeongEra File Vault."
+            else:
+                body = f"{format_size(entry.get('file_size'))}   ·   SeongEra File Vault"
+            button = "Open file ↗" if entry.get("type") != "text" else "Open note ↗"
+        else:
+            body = f"{count_label(entry['files'], 'file', 'files')}   ·   SeongEra File Vault"
+            button = "Open batch ↗"
+        if entry.get("expires_at"):
+            body += f"\nExpires {date_label(entry['expires_at'])} UTC"
+        if entry.get("view_limit"):
+            body += "\nThis link has a view limit."
+        # No callback controls or private IDs on a forwardable post.
+        result = send_post(
+            self.chat_id, title, body, rich=self.options["rich"], rows=[[url_btn(button, link)]], link=link
+        )
+        if not result.get("ok"):
+            raise Notice("Telegram couldn’t confirm this post. Check the chat before retrying.")
+
+    def compose_post(self, text):
+        self.require_admin()
+        if not text:
+            return self.prompt("post")
+        title, _, body = text.partition("\n")
+        if not body.strip():
+            title, body = "SeongEra Community", text
+        if len(title) > 96 or utf16_len(body) > 3700:
+            raise Notice("Keep the title under 97 characters and the body within 3,700 characters.")
+        post = {"title": title.strip(), "text": body.strip()}
+        result = send_post(self.chat_id, post["title"], post["text"], rich=self.options["rich"])
+        if not result.get("ok"):
+            raise Notice("Telegram couldn’t confirm this post. Check the chat before retrying.")
+        action = ticket(self.uid, "announce", post, ttl=900)
+        self.show(
+            "<b>Private post ready</b>\n\nForward the post above or review a broadcast. "
+            "No one else has received it.",
+            [
+                [btn("Review broadcast", action, "primary")],
+                [btn("New post", "prompt:post")],
+                back("studio", "‹ Studio"),
+            ],
+        )
+
+    def review_post(self, token):
+        self.require_admin()
+        post = get_ticket(self.uid, "announce", token)
+        self.preview_broadcast(post["text"], post["title"])
+
+    def preview_broadcast(self, text, title="SeongEra Community"):
+        self.require_admin()
+        if not text:
+            return self.prompt("broadcast")
+        if utf16_len(text) > 4000 or utf16_len(title + text) > 4020:
+            raise Notice("Shorten the announcement to fit a single message.")
+        users = [uid for uid in read("all_users", dict) if uid.isdigit() and int(uid) > 0]
         if not users:
-            raise Notice("No recipients yet.")
-        data = {"text": text, "users": users, "sent": 0, "failed": 0}
+            raise Notice("No private recipients yet.")
+        data = {
+            "title": title,
+            "text": text,
+            "users": users,
+            "sent": 0,
+            "failed": 0,
+            "rich": self.options["rich"],
+        }
         action = ticket(self.uid, "broadcast", data)
         self.show(
-            f"📣 <b>Broadcast preview</b>   ·   {len(users)} recipients\n\n📣 SeongEra Community\n\n{esc(text)}",
+            f"<b>Broadcast preview</b>   ·   {len(users)} recipients\n\n<b>{esc(title)}</b>\n{esc(text)}",
             [[btn("Cancel", f"discard:{action}")], [btn("Confirm send", action, "primary")]],
         )
 
@@ -1566,8 +1982,16 @@ class Vault:
         for target in job["users"]:
             if time.monotonic() - started > 12 or processed == 25:
                 break
-            result = send_message(
-                int(target), f"📣 SeongEra Community\n\n{job['text']}", parse_mode=None, timeout=5
+            if not str(target).isdigit() or int(target) <= 0:
+                job["failed"] += 1
+                processed += 1
+                continue
+            result = send_post(
+                int(target),
+                job.get("title", "SeongEra Community"),
+                job["text"],
+                rich=job.get("rich", False) and self.options["rich"],
+                timeout=5,
             )
             if result.get("error_code") == 429:
                 break
@@ -1590,6 +2014,37 @@ class Vault:
             raise Notice("That button has expired. Reopen the menu.")
         data = normalize_action(data)
         match data.split(":"):
+            case ["settings"]:
+                self.control_panel()
+            case ["switch", name, value]:
+                self.switch(name, value)
+            case ["confirmjoins"]:
+                self.switch("joins", "off", confirm=True)
+            case ["groups"]:
+                self.group_panel()
+            case ["grouppage", page]:
+                self.group_panel(number(page))
+            case ["groupselect"]:
+                self.select_group()
+            case ["groupremove", gid]:
+                self.edit_group("remove", gid)
+            case ["reactions"]:
+                self.reaction_panel()
+            case ["react", size, emoji]:
+                self.reaction_panel([size, emoji])
+            case ["syncmenu"]:
+                self.sync_menu()
+            case ["studio"]:
+                self.studio()
+            case ["prompt", name]:
+                self.prompt(name)
+            case ["announce", token]:
+                self.review_post(token)
+            case ["custom", "views" | "expiry" as mode, kind, ident]:
+                self.custom_prompt(mode, kind, ident)
+            case ["share", kind, ident]:
+                self.share_post(kind, ident)
+
             case ["home"]:
                 self.stop_naming()
                 self.home()
@@ -1689,69 +2144,146 @@ class Vault:
 
     def command(self, name, body):
         args = body.split()
-        if name in ("start", "menu", "home", "cancel"):
+        if name in ("start", "menu", "home", "cancel", "vault"):
             if name == "cancel":
                 change(self.draft_schema(), self.reset_draft)
             else:
                 self.stop_naming()
             if name == "start":
-                self.pending()  # An explicit start supersedes an older join prompt.
-                if args:
+                self.pending()
+                if args and args[0] != "menu":
                     return self.receive(args[0])
             return self.home()
-        if name in ("help", "upload", "list", "batch", "mybatch", "stats", "community", "admin"):
+        if name in (
+            "help",
+            "upload",
+            "list",
+            "batch",
+            "mybatch",
+            "newbatch",
+            "stats",
+            "community",
+            "admin",
+            "adminhelp",
+            "settings",
+            "studio",
+            "syncmenu",
+        ):
             return self.action(name)
         if name == "search":
             return self.search(body)
         if name == "clear":
             return self.confirm_delete("all")
-        if name in ("link", "delete"):
+        if name in ("editbatch", "contents", "addbatch"):
             if not args:
-                raise Notice(f"Use /{name} followed by the file ID shown in My files.")
-            if name == "delete":
-                return self.confirm_delete("f", args[0])
-            kind, ident = resolve_id(args[0])
-            return self.details(kind, ident)
+                return self.library("f" if name == "addbatch" else "b")
+            if name == "addbatch":
+                return self.library("b", choose=True, seed=args[0])
+            ident = args[0].removeprefix("batch_")
+            if name == "editbatch":
+                return self.begin_batch("edit", target=ident)
+            return self.contents(ident, 0)
         if name in (
-            "adminfiles",
-            "adminbatches",
-            "newtext",
-            "broadcast",
+            "link",
+            "delete",
+            "share",
             "setexpiry",
             "removeexpiry",
             "setviews",
             "removeviews",
             "linkviewers",
         ):
-            self.require_admin()
-            if name in ("adminfiles", "adminbatches"):
-                if not args or not re.fullmatch(r"[0-9]{1,18}", args[0]):
-                    raise Notice(f"Use /{name} followed by a numeric user ID.")
-                return self.library("f" if name == "adminfiles" else "b", owner=args[0])
-            if name == "newtext":
-                if not body:
-                    raise Notice("Use /newtext followed by the note you want to share.")
-                entry = {
-                    "type": "text",
-                    "content": body,
-                    "file_name": short(body, 30),
-                    "file_size": 0,
-                    "caption": "",
-                    "timestamp": now().isoformat(),
-                }
-                return self.details("f", save_file(self.uid, entry), "✓ Note saved")
-            if name == "broadcast":
-                return self.preview_broadcast(body)
-            if not args or (name.startswith("set") and len(args) < 2):
-                return self.admin_help()
+            if name == "linkviewers":
+                self.require_admin()
+            if not args:
+                if name == "share":
+                    return self.prompt("share")
+                if name == "linkviewers":
+                    return self.prompt("lookup")
+                return self.library("f")
             kind, ident = resolve_id(args[0])
+            if name == "delete":
+                return self.confirm_delete(kind, ident)
+            if name == "link":
+                return self.details(kind, ident)
+            if name == "share":
+                return self.share_post(kind, ident)
             if name == "linkviewers":
                 return self.history(kind, ident)
-            value = "remove" if name.startswith("remove") else args[1]
-            return self.settings("expiry" if name.endswith("expiry") else "views", kind, ident, value)
-        return self.info("help")
+            mode = "expiry" if name.endswith("expiry") else "views"
+            value = "remove" if name.startswith("remove") else (args[1] if len(args) > 1 else None)
+            return self.settings(mode, kind, ident, value)
+        if name not in (
+            "groups",
+            "reactions",
+            "richposts",
+            "joins",
+            "uploads",
+            "delivery",
+            "users",
+            "user",
+            "adminfiles",
+            "adminbatches",
+            "newtext",
+            "post",
+            "broadcast",
+        ):
+            return self.info("help")
+        self.require_admin()
+        if name == "groups":
+            words = body.lower().split()
+            if not words:
+                return self.group_panel()
+            if len(words) == 1 and words[0] in ("off", "on"):
+                return self.switch("groups", words[0])
+            if words == ["add"]:
+                return self.select_group()
+            if len(words) == 2 and words[0] in ("add", "remove"):
+                return self.edit_group(*words)
+            raise Notice("Use /groups, /groups off, /groups on or /groups add followed by the group ID.")
+        if name == "reactions":
+            return self.reaction_panel(body.lower().split())
+        if name in ("richposts", "joins", "uploads", "delivery"):
+            if not args:
+                return self.control_panel()
+            return self.switch("rich" if name == "richposts" else name, body.lower())
+        if name == "users":
+            return self.users(0)
+        if name in ("user", "adminfiles", "adminbatches"):
+            if not args:
+                return self.prompt("account")
+            if not re.fullmatch(r"[0-9]{1,18}", args[0]):
+                raise Notice(f"Use /{name} followed by a numeric user ID.")
+            if name == "user":
+                return self.profile(args[0])
+            return self.library("f" if name == "adminfiles" else "b", owner=args[0])
+        if name == "newtext":
+            if not body:
+                return self.prompt("newtext")
+            entry = {
+                "type": "text",
+                "content": body,
+                "file_name": short(body, 30),
+                "file_size": 0,
+                "caption": "",
+                "timestamp": now().isoformat(),
+            }
+            return self.details("f", save_file(self.uid, entry), "✓ Note saved")
+        if name == "post":
+            return self.compose_post(body)
+        if name == "broadcast":
+            return self.preview_broadcast(body)
+
+    def required_memberships(self):
+        # Admins must be able to repair the configuration from the private panel
+        # even when Telegram cannot currently verify one of the required chats.
+        return missing_joins(self.user_id) if self.options["joins"] and not self.admin else []
 
     def handle_message(self, message):
+        if not is_private(message):
+            return
+        if "chat_shared" in message:
+            return self.shared_group(message["chat_shared"]) if self.admin else None
         text = (message.get("text") or "").strip()
         command, body = "", ""
         if text.startswith("/"):
@@ -1761,27 +2293,29 @@ class Vault:
                 return
             body = parts[1] if len(parts) > 1 else ""
         media = any(message.get(kind) for kind in MEDIA)
-        if self.chat_id != self.user_id:
-            # Never expose a person's saved links, admin data or vault controls
-            # in a shared chat. Preserve the requested start payload in private.
-            if command or (media and (message.get("forward_origin") or message.get("forward_from"))):
-                self.private_link(body if command == "start" else "")
-            return
-        missing = missing_joins(self.user_id)
-        record_user_activity(message["from"], is_upload=bool(media and not missing))
+        missing = self.required_memberships()
+        can_upload = self.options["uploads"] or self.admin
+        record_user_activity(message["from"], is_upload=bool(media and not missing and can_upload))
         if missing:
             if command == "start":
-                self.pending(body.split())
+                self.pending([] if body == "menu" else body.split())
             return self.join_screen(missing)
         if command:
             return self.command(command, body)
         if media:
+            if not can_upload:
+                return self.notice(
+                    "New uploads are temporarily paused. Your saved files are still available."
+                )
             ident = save_file(self.uid, file_from_message(message))
-            return self.details("f", ident, "✓ File saved")
+            self.details("f", ident, "✓ File saved")
+            # A reaction failure must never hide or undo a successful upload.
+            react_to_save(message, self.options)
+            return
         if text:
             reply = message.get("reply_to_message") or {}
-            if reply.get("text") == SEARCH_PROMPT and (reply.get("from") or {}).get("is_bot"):
-                return self.search(text)
+            if (reply.get("from") or {}).get("is_bot") and self.reply(reply.get("text") or "", text):
+                return
             waiting = redis_get(f"awaiting_batch_name:{self.uid}")
             if waiting:
                 return self.accept_name(text, waiting)
@@ -1789,21 +2323,10 @@ class Vault:
         if any(k in message for k in ("sticker", "animation", "video_note", "contact", "location")):
             return self.info("upload")
 
-    def private_link(self, payload=""):
-        if not re.fullmatch("[A-Za-z0-9_-]{1,64}", payload):
-            payload = ""
-        link = f"https://t.me/{get_me_username()}" + (f"?start={payload}" if payload else "")
-        self.show(
-            "<b>SeongEra File Vault</b>\n\nOpen the bot privately to manage your files.",
-            [[url_btn("Open vault ↗", link)]],
-        )
-
     def handle_callback(self, data):
-        if self.chat_id != self.user_id:
-            return self.private_link()
-        if data == "noop":
+        if self.chat_id != self.user_id or data == "noop":
             return
-        missing = missing_joins(self.user_id)
+        missing = self.required_memberships()
         if missing:
             return self.join_screen(missing)
         if data == "checkjoin":
@@ -1869,8 +2392,8 @@ def dispatch(update):
         return
     if sender.get("is_bot"):
         return
-    vault = Vault(chat["id"], sender["id"], message.get("message_id") if callback else None)
     try:
+        vault = Vault(chat["id"], sender["id"], message.get("message_id") if callback else None)
         if callback:
             vault.handle_callback(callback.get("data", ""))
         else:
@@ -1880,7 +2403,7 @@ def dispatch(update):
     except StorageError:
         app.logger.warning("Storage operation failed. No record contents logged.")
         send_message(
-            vault.chat_id,
+            chat["id"],
             "Storage is temporarily unavailable. Please reopen /start and check your vault before retrying.",
             parse_mode=None,
         )
@@ -1889,7 +2412,7 @@ def dispatch(update):
             raise
         app.logger.warning("Invalid update or stored record (%s)", type(exc).__name__)
         send_message(
-            vault.chat_id, "I couldn’t open that item. Try /start or choose another item.", parse_mode=None
+            chat["id"], "I couldn’t open that item. Try /start or choose another item.", parse_mode=None
         )
 
 
@@ -1905,6 +2428,17 @@ def webhook():
     if not isinstance(update, dict):
         return jsonify(ok=True)
     callback = update.get("callback_query")
+    # Discard shared-chat traffic before deduplication, user tracking, membership
+    # calls, reactions and callback acknowledgements. Join requests are separate.
+    if isinstance(callback, dict) or "message" in update:
+        message = callback.get("message") if isinstance(callback, dict) else update.get("message")
+        if not is_private(message, callback):
+            if callback is None and isinstance(message, dict):
+                try:
+                    group_shortcut(message, update.get("update_id"))
+                except (StorageError, Notice):
+                    app.logger.warning("Group shortcut skipped. Settings unavailable.")
+            return jsonify(ok=True)
     if isinstance(callback, dict) and callback.get("id"):
         # Acknowledge before any membership checks or storage round trips.
         answer_callback(callback["id"], "Checking access…" if callback.get("data") == "checkjoin" else None)
