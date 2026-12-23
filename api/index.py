@@ -55,6 +55,9 @@ REQUIRED_CHATS = [
         "title": "SeongEra Community | Channel",
         "url": "https://t.me/+JnxnXtxpsmg2MjBl",
         "request_based": True,
+        # A recorded request by this user satisfies this channel's referral
+        # step. The other two destinations still require active membership.
+        "referral_request_only": True,
     },
 ]
 
@@ -242,17 +245,40 @@ def record_user_activity(user, is_upload=False, invite_code=None):
 
 
 def handle_join_request(jr):
-    chat_id = jr["chat"]["id"]
-    uid = jr["from"]["id"]
-    if not any(c["chat_id"] == chat_id and c["request_based"] for c in REQUIRED_CHATS):
+    """Record Telegram's requester ID, never the temporary private chat ID."""
+    chat_id, uid = jr["chat"]["id"], jr["from"]["id"]
+    if jr["from"].get("is_bot") or type(uid) is not int or uid <= 0:
         return
+    chat = next((c for c in REQUIRED_CHATS if c["chat_id"] == chat_id and c["request_based"]), None)
+    if not chat:
+        return
+    # Guard bots receive a time-sensitive query. Queue it for a human admin.
+    # Ordinary join requests have no query_id and stay pending on Telegram.
+    if jr.get("query_id"):
+        tg(
+            "answerChatJoinRequestQuery",
+            {"chat_join_request_query_id": jr["query_id"], "result": "queue"},
+            timeout=3,
+        )
     key = f"join_requests:{chat_id}"
 
     def add(state):
-        if uid not in state[key]:
+        if uid not in state[key] and str(uid) not in state[key]:
             state[key].append(uid)
 
     change({key: list}, add)
+    if chat.get("referral_request_only"):
+        # If the channel request was the final step, credit the invite now.
+        # No message is sent into the channel or to the requester.
+        claim = read(claim_key(uid), dict)
+        code = claim.get("code")
+        if code and not claim.get("credited_at"):
+            invite = read(invite_key(code), dict)
+            if invite:
+                # The file might have expired, been removed or had its goal
+                # disabled. Keep the request regardless of referral status.
+                with suppress(Notice):
+                    verify_referral(uid, code, invite)
 
 
 # ==================== HELPERS ====================
@@ -478,21 +504,26 @@ def share_link(kind, ident):
     return f"https://t.me/{get_me_username()}?start={payload}"
 
 
-def missing_joins(user_id, *, confirmed_only=False):
-    if confirmed_only and (len(REQUIRED_CHATS) != 3 or len({c["chat_id"] for c in REQUIRED_CHATS}) != 3):
+def missing_joins(user_id, *, for_referral=False):
+    if for_referral and (len(REQUIRED_CHATS) != 3 or len({c["chat_id"] for c in REQUIRED_CHATS}) != 3):
         raise Notice(
             "All three chats must be configured before this invite can be verified. Try /verify later."
         )
     pending = {
         f"join_requests:{ch['chat_id']}": list
         for ch in REQUIRED_CHATS
-        if ch["request_based"] and not confirmed_only
+        if ch["request_based"] and (not for_referral or ch.get("referral_request_only"))
     }
     requests_by_chat = snapshot(pending)[1] if pending else {}
     missing = []
     for chat in REQUIRED_CHATS:
         members = requests_by_chat.get(f"join_requests:{chat['chat_id']}", ())
         if user_id in members or str(user_id) in members:
+            continue
+        if for_referral and chat.get("referral_request_only"):
+            # Membership alone cannot stand in for the required request.
+            # Outside referrals, preserve access for already joined members.
+            missing.append(chat)
             continue
         result = tg("getChatMember", {"chat_id": chat["chat_id"], "user_id": user_id}, timeout=5)
         status = result.get("result") or {}
@@ -664,12 +695,12 @@ def invite_for(uid, owner, ident):
 
 
 def verify_referral(user_id, code, invite):
-    """Only live membership in all three chats can authorize a credit."""
+    """Require the configured proof for each of the three destinations."""
     uid = str(user_id)
     viewer, owner, ident = invite["viewer"], invite["owner"], invite["file"]
     if uid in (viewer, owner):
         raise Notice("This account can’t earn a referral on this link.")
-    missing = missing_joins(user_id, confirmed_only=True)
+    missing = missing_joins(user_id, for_referral=True)
     if missing:
         return missing
     claim, progress, files = claim_key(uid), progress_key(viewer), f"files:{owner}"
@@ -1002,7 +1033,7 @@ PUBLIC_COMMANDS = {
     "removeviews": "Remove the view limit",
     "referral": "Set or turn off a file referral goal",
     "progress": "Check your file unlocks",
-    "verify": "Verify all three chats for an invitation",
+    "verify": "Check the two memberships and channel request",
     "stats": "Vault statistics",
     "community": "Community links",
     "help": "Commands and tips",
@@ -1010,6 +1041,7 @@ PUBLIC_COMMANDS = {
 }
 ADMIN_COMMANDS = {
     "admin": "Admin panel",
+    "joinstatus": "Check channel request setup",
     "settings": "Vault settings",
     "groups": "Manage group silence",
     "reactions": "Choose upload reactions",
@@ -1069,23 +1101,32 @@ class Vault:
             raise Notice("This item belongs to another account.")
 
     def join_screen(self, missing, invite_code=None):
+        def action_label(chat):
+            if chat.get("referral_request_only"):
+                return "Send request"
+            if chat["request_based"] and not invite_code:
+                return "Request"
+            return "Join"
+
         titles = "\n".join(f"• {esc(c['title'])}" for c in missing)
         if invite_code:
             text = (
-                f"👥 <b>Verify your invitation</b>   ·   {3 - len(missing)}/3 joined\n\n"
-                f"Membership still needed\n{titles}\n\n"
-                "Join all three chats. A pending request won’t count. Once approved, "
-                "tap <b>Check access</b> or send /verify."
+                f"👥 <b>Verify your invitation</b>   ·   {3 - len(missing)}/3 complete\n\n"
+                f"<b>Remaining steps</b>\n{titles}\n\n"
+                "Join the Community and Chat. For the Channel, send a join request from this account. "
+                "You don’t need channel approval.\n\nTap <b>Check access</b> or send /verify."
             )
         else:
             text = f"🔐 <b>Unlock your vault</b>\n\n{titles}\n\n"
-            text += "Join the community or send a request where needed. Then tap <b>Check access</b>."
+            text += "Use the buttons below, then tap <b>Check access</b>."
+            if any(ch.get("referral_request_only") for ch in missing):
+                text += " Your channel request counts immediately. Approval is separate."
         if any(ch.get("unverified") for ch in missing):
             text += "\n\nTelegram couldn’t verify every membership. If you already joined, try again shortly."
         rows = [
             [
                 url_btn(
-                    ("Request · " if ch["request_based"] else "Join · ") + ch["title"].split(" | ")[-1],
+                    action_label(ch) + " · " + ch["title"].split(" | ")[-1],
                     ch["url"],
                 )
             ]
@@ -1163,7 +1204,7 @@ class Vault:
                 "/setviews <code>ID 5</code> · /removeviews <code>ID</code>\n\n"
                 "<b>File referrals</b>\n/referral <code>ID 3</code> · Choose 3, 5, 7 or 10\n"
                 "/referral <code>ID off</code> · Disable the goal\n/progress · My unlocks\n"
-                "/verify · Confirm membership in all three chats\n\n"
+                "/verify · Check both memberships and the channel request\n\n"
                 "Expiry and view limits apply to each link separately. Set them on a batch to limit that batch.",
                 [
                     [btn("Save a file", "upload"), btn("Batches", "batch")],
@@ -1365,7 +1406,8 @@ class Vault:
         self.show(
             f"<b>File referrals</b>   ·   {status}\n{esc(short(label('f', entry), 60))}\n\n"
             "Choose a goal to enable it for this file. Each viewer needs their own verified invites. "
-            "Only new users who join all three chats count. Pending requests don’t count.\n\n"
+            "Each new user must join the Community and Chat and send a Channel request. "
+            "Channel approval isn’t required.\n\n"
             "Turning this off keeps earned progress. Batch links stay unchanged.",
             [choices[:2], choices[2:], [switch], back(f"open:f:{ident}")],
         )
@@ -1402,8 +1444,8 @@ class Vault:
                 remaining = target - count
                 text = (
                     f"🔒 {header}Invite {remaining} more new {'user' if remaining == 1 else 'users'} to unlock this file.\n\n"
-                    "Share your personal link. Each friend must start the bot with it, join all three chats "
-                    "and tap Check access after approval. Pending requests don’t count.\n\n"
+                    "Each new friend must start the bot with your link, join the Community and Chat, "
+                    "and send a Channel request. They can tap Check access immediately.\n\n"
                     f"<code>{esc(link)}</code>"
                 )
                 return self.show(
@@ -1455,7 +1497,7 @@ class Vault:
         if missing:
             return self.join_screen(missing, invite_code=code)
         self.show(
-            "<b>✓ All 3 memberships verified</b>\n\nYour referral was counted. "
+            "<b>✓ All 3 steps verified</b>\n\nYour referral was counted. "
             "If you want the file too, you’ll need to meet its own unlock goal.",
             rows,
         )
@@ -1882,10 +1924,51 @@ class Vault:
             [
                 [toggle("uploads"), toggle("delivery")],
                 [toggle("joins"), toggle("rich")],
+                [btn("Check channel requests", "joinstatus")],
                 [btn("Group rules", "groups"), btn("Reactions", "reactions")],
                 [btn("Sync Telegram / menu", "syncmenu", "primary")],
                 back("admin", "‹ Admin"),
             ],
+        )
+
+    def join_status(self):
+        """Read-only check. Never expose the webhook URL or individual requesters."""
+        self.require_admin()
+        channel = next((c for c in REQUIRED_CHATS if c.get("referral_request_only")), None)
+        if not channel:
+            raise Notice("No request-only channel is configured.")
+        channel_id = channel["chat_id"]
+        permissions = "Couldn’t verify"
+        bot = tg("getMe", {}, timeout=5)
+        bot_id = (bot.get("result") or {}).get("id")
+        if bot.get("ok") and bot_id:
+            result = tg("getChatMember", {"chat_id": channel_id, "user_id": bot_id}, timeout=5)
+            member = result.get("result") or {}
+            if result.get("ok"):
+                can_invite = member.get("status") == "creator" or (
+                    member.get("status") == "administrator" and member.get("can_invite_users") is True
+                )
+                permissions = "Enabled" if can_invite else "Grant Invite Users in the channel"
+        hook = tg("getWebhookInfo", {}, timeout=5)
+        delivery = "Couldn’t verify"
+        if hook.get("ok"):
+            info = hook.get("result") or {}
+            allowed = info.get("allowed_updates") or []
+            if not info.get("url"):
+                delivery = "Webhook not connected"
+            elif allowed and "chat_join_request" not in allowed:
+                delivery = "Enable chat_join_request updates"
+            else:
+                delivery = "Enabled"
+        recorded = read(f"join_requests:{channel_id}", list)
+        self.show(
+            f"<b>Channel requests</b>\n{esc(channel['title'])}\n\n"
+            f"Invite Users permission   <b>{permissions}</b>\n"
+            f"Webhook subscription   <b>{delivery}</b>\n"
+            f"Recorded requesters   <b>{len({str(uid) for uid in recorded})}</b>\n\n"
+            "The invite link must require admin approval. The bot records a request "
+            "without accepting or rejecting it. Only a recorded request counts for referrals.",
+            [[btn("Refresh", "joinstatus")], back("settings", "‹ Settings")],
         )
 
     def switch(self, name, value, confirm=False):
@@ -2113,7 +2196,8 @@ class Vault:
             "<code>/linkviewers ID</code>\n<code>/setexpiry ID 2h</code> · <code>/removeexpiry ID</code>\n"
             "<code>/setviews ID 5</code> · <code>/removeviews ID</code>\n\n"
             "<code>/referral ID 5</code> · <code>/referral ID off</code>\n"
-            "Referrals need confirmed membership in all three chats even if general join checks are off.\n\n"
+            "Referrals need Community and Chat membership plus a recorded Channel request, even with general checks off.\n"
+            "/joinstatus · Check channel request delivery\n\n"
             "<b>Posts</b>\n/studio · Private composer\n/post · Title and message\n"
             "<code>/newtext Message</code> · Share a note\n"
             "<code>/broadcast Message</code> · Review a broadcast",
@@ -2190,7 +2274,10 @@ class Vault:
         if entry.get("view_limit"):
             body += "\nThis link has a view limit."
         if kind == "f" and (goal := referral_target(entry)):
-            body += f"\nUnlock with {goal} verified referrals. Each new user must join all three chats."
+            body += (
+                f"\nUnlock with {goal} verified referrals. New users join the Community and Chat "
+                "and request access to the Channel. Channel approval isn’t required."
+            )
         # No callback controls or private IDs on a forwardable post.
         result = send_post(
             self.chat_id, title, body, rich=self.options["rich"], rows=[[url_btn(button, link)]], link=link
@@ -2300,6 +2387,8 @@ class Vault:
                 self.unlock_list(number(page))
             case ["claimfile", ident]:
                 self.receive(ident)
+            case ["joinstatus"]:
+                self.join_status()
             case ["settings"]:
                 self.control_panel()
             case ["switch", name, value]:
@@ -2452,6 +2541,7 @@ class Vault:
             "admin",
             "adminhelp",
             "settings",
+            "joinstatus",
             "studio",
             "syncmenu",
         ):
@@ -2588,8 +2678,8 @@ class Vault:
             if mention and mention != get_me_username().lower():
                 return
             body = parts[1] if len(parts) > 1 else ""
-        # Referrals have an independent, stricter membership check. The
-        # ordinary access gate accepts pending requests in some of the chats.
+        # Referrals require two memberships plus the channel request,
+        # independently of the general access switch.
         if command == "start" and (match := INVITE_PATTERN.fullmatch(body)):
             return self.follow_invite(match[1], sender=message["from"])
         if command == "verify":
@@ -2760,7 +2850,9 @@ def webhook():
     if not any(isinstance(update.get(k), dict) for k in ("message", "callback_query", "chat_join_request")):
         return jsonify(ok=True)
     try:
-        if not is_duplicate_update(update.get("update_id")):
+        # A failed Redis write must not swallow a retried request. The
+        # requester list and referral credit both deduplicate atomically.
+        if "chat_join_request" in update or not is_duplicate_update(update.get("update_id")):
             dispatch(update)
     except StorageError:
         app.logger.warning("Could not record Telegram update")
