@@ -7,6 +7,7 @@ import json
 import os
 import random
 import re
+import secrets
 import time
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
@@ -216,17 +217,28 @@ def now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def record_user_activity(user, is_upload=False):
+def record_user_activity(user, is_upload=False, invite_code=None):
     uid = str(user["id"])
     stamp = now().isoformat()
+    schema = {"all_users": dict}
+    if invite_code:
+        schema[claim_key(uid)] = dict
 
     def record(state):
+        first_visit = uid not in state["all_users"]
         entry = state["all_users"].setdefault(uid, {"id": uid, "first_seen": stamp})
         entry.update(username=user.get("username"), first_name=user.get("first_name"), last_seen=stamp)
         entry["message_count"] = entry.get("message_count", 0) + 1
         entry["upload_count"] = entry.get("upload_count", 0) + int(is_upload)
+        if invite_code:
+            # Bind a first visit once, in the same commit as registration.
+            # Joining the chats can take longer and earns no credit here.
+            claim = state[claim_key(uid)]
+            if first_visit and not claim:
+                claim["code"] = invite_code
+            return claim
 
-    change({"all_users": dict}, record)
+    return change(schema, record)
 
 
 def handle_join_request(jr):
@@ -466,8 +478,16 @@ def share_link(kind, ident):
     return f"https://t.me/{get_me_username()}?start={payload}"
 
 
-def missing_joins(user_id):
-    pending = {f"join_requests:{ch['chat_id']}": list for ch in REQUIRED_CHATS if ch["request_based"]}
+def missing_joins(user_id, *, confirmed_only=False):
+    if confirmed_only and (len(REQUIRED_CHATS) != 3 or len({c["chat_id"] for c in REQUIRED_CHATS}) != 3):
+        raise Notice(
+            "All three chats must be configured before this invite can be verified. Try /verify later."
+        )
+    pending = {
+        f"join_requests:{ch['chat_id']}": list
+        for ch in REQUIRED_CHATS
+        if ch["request_based"] and not confirmed_only
+    }
     requests_by_chat = snapshot(pending)[1] if pending else {}
     missing = []
     for chat in REQUIRED_CHATS:
@@ -476,11 +496,11 @@ def missing_joins(user_id):
             continue
         result = tg("getChatMember", {"chat_id": chat["chat_id"], "user_id": user_id}, timeout=5)
         status = result.get("result") or {}
-        if not result.get("ok"):
+        if result.get("ok") is not True or not isinstance(status, dict):
             # A membership lookup failure never grants access.
             missing.append({**chat, "unverified": True})
         elif status.get("status") not in ("member", "administrator", "creator") and not (
-            status.get("status") == "restricted" and status.get("is_member")
+            status.get("status") == "restricted" and status.get("is_member") is True
         ):
             missing.append(chat)
     return missing
@@ -595,17 +615,104 @@ def check_access(entry):
         raise Notice("This link has reached its view limit. Ask the sender for a new link.")
 
 
+# ----------------------- Single-file referrals ------------------------------
+REFERRAL_TARGETS = (3, 5, 7, 10)
+INVITE_PATTERN = re.compile(r"ref_([A-Za-z0-9_-]{16})")
+
+
+class ReferralRequired(Exception):
+    """A locked visit must never consume a view."""
+
+
+def referral_target(entry):
+    if entry.get("type") == "text" or not entry.get("referral_enabled"):
+        return 0
+    target = entry.get("referral_goal")
+    if target not in REFERRAL_TARGETS:
+        raise StorageError("Invalid referral setting")
+    return target
+
+
+def progress_key(uid):
+    return f"seongera:ref:progress:{uid}"
+
+
+def claim_key(uid):
+    return f"seongera:ref:claim:{uid}"
+
+
+def invite_key(code):
+    return f"seongera:ref:invite:{code}"
+
+
+def invite_for(uid, owner, ident):
+    """One opaque link per viewer and file. Public links contain no account IDs."""
+    code = secrets.token_urlsafe(12)
+    progress, link = progress_key(uid), invite_key(code)
+
+    def create(state):
+        existing = state[progress].get(ident)
+        if existing:
+            return existing
+        if state[link]:
+            raise StorageError("Invite identifier unavailable")
+        state[link].update(viewer=uid, owner=owner, file=ident)
+        state[progress][ident] = {"code": code, "count": 0}
+        return state[progress][ident]
+
+    return change({progress: dict, link: dict}, create)
+
+
+def verify_referral(user_id, code, invite):
+    """Only live membership in all three chats can authorize a credit."""
+    uid = str(user_id)
+    viewer, owner, ident = invite["viewer"], invite["owner"], invite["file"]
+    if uid in (viewer, owner):
+        raise Notice("This account can’t earn a referral on this link.")
+    missing = missing_joins(user_id, confirmed_only=True)
+    if missing:
+        return missing
+    claim, progress, files = claim_key(uid), progress_key(viewer), f"files:{owner}"
+
+    def credit(state):
+        receipt = state[claim]
+        current = state[progress].get(ident, {})
+        if receipt.get("code") != code or current.get("code") != code:
+            raise Notice("This invite isn’t linked to your first visit.")
+        if receipt.get("credited_at"):
+            return
+        entry = find_entry(state[files], "f", ident)
+        check_access(entry)
+        if not referral_target(entry):
+            raise Notice("Referrals are off for this file. No credit was added.")
+        current["count"] += 1
+        receipt["credited_at"] = now().isoformat()
+
+    # A retry, double tap or concurrent verification can commit at most once.
+    change({claim: dict, progress: dict, files: list}, credit)
+    return []
+
+
 def reserve_view(kind, owner, ident, user_id):
     # Check and reserve together so two taps cannot both use the final view.
     view = {"user_id": user_id, "viewed_at": now().isoformat()}
+    collection = f"{COLLECTIONS[kind][0]}:{owner}"
+    schema = {collection: list}
+    if kind == "f" and str(user_id) != str(owner):
+        schema[progress_key(user_id)] = dict
 
-    def reserve(entry):
+    def reserve(state):
+        entry = find_entry(state[collection], kind, ident)
         check_access(entry)
+        if kind == "f" and str(user_id) != str(owner):
+            current = state[progress_key(user_id)].get(ident, {})
+            if current.get("count", 0) < referral_target(entry):
+                raise ReferralRequired
         entry.setdefault("viewers", []).append(view)
         entry["view_count"] = entry.get("view_count", 0) + 1
         return entry
 
-    return update_entry(kind, owner, ident, reserve), view
+    return change(schema, reserve), view
 
 
 def refund_view(kind, owner, ident, view):
@@ -893,6 +1000,9 @@ PUBLIC_COMMANDS = {
     "removeexpiry": "Remove the time limit",
     "setviews": "Set a view limit",
     "removeviews": "Remove the view limit",
+    "referral": "Set or turn off a file referral goal",
+    "progress": "Check your file unlocks",
+    "verify": "Verify all three chats for an invitation",
     "stats": "Vault statistics",
     "community": "Community links",
     "help": "Commands and tips",
@@ -958,10 +1068,18 @@ class Vault:
         if str(owner) != self.uid and (owner_only or not self.admin):
             raise Notice("This item belongs to another account.")
 
-    def join_screen(self, missing):
+    def join_screen(self, missing, invite_code=None):
         titles = "\n".join(f"• {esc(c['title'])}" for c in missing)
-        text = f"🔐 <b>Unlock your vault</b>\n\n{titles}\n\n"
-        text += "Join the community or send a request where needed. Then tap <b>Check access</b>."
+        if invite_code:
+            text = (
+                f"👥 <b>Verify your invitation</b>   ·   {3 - len(missing)}/3 joined\n\n"
+                f"Membership still needed\n{titles}\n\n"
+                "Join all three chats. A pending request won’t count. Once approved, "
+                "tap <b>Check access</b> or send /verify."
+            )
+        else:
+            text = f"🔐 <b>Unlock your vault</b>\n\n{titles}\n\n"
+            text += "Join the community or send a request where needed. Then tap <b>Check access</b>."
         if any(ch.get("unverified") for ch in missing):
             text += "\n\nTelegram couldn’t verify every membership. If you already joined, try again shortly."
         rows = [
@@ -973,12 +1091,15 @@ class Vault:
             ]
             for ch in missing
         ]
-        rows.append([btn("✓ Check access", "checkjoin", "success")])
+        action = f"checkref:{invite_code}" if invite_code else "checkjoin"
+        rows.append([btn("✓ Check access", action, "success")])
+        if invite_code:
+            rows.append(back())
         self.show(text, rows)
 
     def home(self):
         fk, bk = f"files:{self.uid}", f"batches:{self.uid}"
-        _, records = snapshot({fk: list, bk: list})
+        _, records = snapshot({fk: list, bk: list, progress_key(self.uid): dict})
         text = (
             "📁  <b>SeongEra File Vault</b>\n"
             f"<b>{count_label(records[fk], 'file', 'files')}</b>    ·    "
@@ -997,6 +1118,8 @@ class Vault:
             [btn("🔎 Search", "search"), btn("📊 Stats", "stats")],
             [btn("Community", "community"), btn("Help & commands", "help")],
         ]
+        if records[progress_key(self.uid)]:
+            rows.append([btn("🔓 My unlocks", "unlocks:0")])
         if self.admin:
             rows.append([btn("⚙ Admin panel", "admin", "primary")])
         self.show(text, rows)
@@ -1030,7 +1153,7 @@ class Vault:
             self.show(
                 "❔ <b>Using your vault</b>\n\n"
                 "Send a file here, then tap <b>Copy link</b> or <b>Share</b>. "
-                "Anyone with the link who meets the community requirements can open it.\n\n"
+                "Some links also require verified referrals, in addition to community access.\n\n"
                 "<b>Manage files</b>\n/list · Browse files\n/search <code>words</code> · Find an item\n/link <code>ID</code> · Open a saved link\n"
                 "/delete <code>ID</code> · Review one deletion\n/clear · Review all files before deleting\n\n"
                 "<b>Share a collection</b>\n/batch · Create or edit a batch\n/mybatch · View your batches\n"
@@ -1038,6 +1161,9 @@ class Vault:
                 "/share <code>ID</code> · Make a share post\n/cancel · Discard a draft\n\n"
                 "<b>Link controls</b>\n/setexpiry <code>ID 2h</code> · /removeexpiry <code>ID</code>\n"
                 "/setviews <code>ID 5</code> · /removeviews <code>ID</code>\n\n"
+                "<b>File referrals</b>\n/referral <code>ID 3</code> · Choose 3, 5, 7 or 10\n"
+                "/referral <code>ID off</code> · Disable the goal\n/progress · My unlocks\n"
+                "/verify · Confirm membership in all three chats\n\n"
                 "Expiry and view limits apply to each link separately. Set them on a batch to limit that batch.",
                 [
                     [btn("Save a file", "upload"), btn("Batches", "batch")],
@@ -1186,6 +1312,10 @@ class Vault:
                     [btn("Edit files", f"editbatch:{ident}:"), btn("Contents", f"contents:{ident}:0")]
                 )
         rows.append([btn("⏱ Expiry", f"expiry:{key}"), btn("👁 View limit", f"views:{key}")])
+        if kind == "f" and entry.get("type") != "text":
+            target = referral_target(entry)
+            state = f"On · {target}" if target else "Off"
+            rows.append([btn(f"👥 Referrals · {state}", f"referral:{ident}", "primary" if target else None)])
         if self.admin:
             rows.append([btn("View history", f"history:{key}:0")])
         if owner == self.uid:
@@ -1196,6 +1326,145 @@ class Vault:
             else back(f"library:{kind}:{owner}:{page}", "‹ Files" if kind == "f" else "‹ Batches")
         )
         self.show(text, rows)
+
+    # ------------------------- Referral controls ------------------------------
+    def referral_settings(self, ident, value=None):
+        owner, entry = lookup("f", ident)
+        self.authorize(owner)
+        if entry.get("type") == "text":
+            raise Notice("Referral requirements apply to individual files only.")
+        if value is not None:
+            if value not in ("on", "off", "3", "5", "7", "10"):
+                raise Notice("Choose 3, 5, 7 or 10 referrals, or use off.")
+
+            def update(item):
+                item["referral_enabled"] = value != "off"
+                if value.isdigit():
+                    item["referral_goal"] = int(value)
+                elif value == "on" and item.get("referral_goal") not in REFERRAL_TARGETS:
+                    item["referral_goal"] = 3
+
+            update_entry("f", owner, ident, update)
+            return self.details("f", ident, "Referrals off" if value == "off" else "Referral goal saved")
+        target = referral_target(entry)
+        previous = entry.get("referral_goal", 3)
+        status = f"On · {target} verified invites" if target else "Off"
+        choices = [
+            btn(
+                f"{'✓ ' if n == target else ''}{n} invites",
+                f"referral:{ident}:{n}",
+                "success" if target == n else None,
+            )
+            for n in REFERRAL_TARGETS
+        ]
+        switch = (
+            btn("Turn off", f"referral:{ident}:off", "danger")
+            if target
+            else btn(f"Turn on · {previous} invites", f"referral:{ident}:on", "success")
+        )
+        self.show(
+            f"<b>File referrals</b>   ·   {status}\n{esc(short(label('f', entry), 60))}\n\n"
+            "Choose a goal to enable it for this file. Each viewer needs their own verified invites. "
+            "Only new users who join all three chats count. Pending requests don’t count.\n\n"
+            "Turning this off keeps earned progress. Batch links stay unchanged.",
+            [choices[:2], choices[2:], [switch], back(f"open:f:{ident}")],
+        )
+
+    def unlock_list(self, page=0):
+        progress = read(progress_key(self.uid), dict)
+        if not progress:
+            return self.show(
+                "<b>My unlocks</b>\n\nOpen a file that requires referrals to get your personal link.",
+                [back()],
+            )
+        chunk, page, pages = window(list(reversed(progress)), page)
+        rows = [
+            [btn(f"File {ident} · {progress[ident]['count']} verified", f"progress:{ident}")]
+            for ident in chunk
+        ]
+        self.show(
+            f"<b>My unlocks</b>   ·   {page + 1}/{pages}\n\nChoose a file to check your progress.",
+            rows + nav(page, pages, "unlocks") + [back()],
+        )
+
+    def referral_progress(self, ident):
+        owner, entry = lookup("f", ident)
+        check_access(entry)
+        target = referral_target(entry) if self.uid != owner else 0
+        name = "Shared note" if entry.get("type") == "text" else short(label("f", entry), 64)
+        header = f"<b>{esc(name)}</b>\nFile ID   <code>{esc(ident)}</code>\n\n"
+        if target:
+            record = invite_for(self.uid, owner, ident)
+            count = record["count"]
+            header += f"<b>{count} / {target}</b> verified referrals\n"
+            if count < target:
+                link = f"https://t.me/{get_me_username()}?start=ref_{record['code']}"
+                remaining = target - count
+                text = (
+                    f"🔒 {header}Invite {remaining} more new {'user' if remaining == 1 else 'users'} to unlock this file.\n\n"
+                    "Share your personal link. Each friend must start the bot with it, join all three chats "
+                    "and tap Check access after approval. Pending requests don’t count.\n\n"
+                    f"<code>{esc(link)}</code>"
+                )
+                return self.show(
+                    text,
+                    [
+                        share_row(link),
+                        [btn("Check progress", f"progress:{ident}", "primary")],
+                        back("unlocks:0", "My unlocks"),
+                    ],
+                )
+        self.show(
+            f"🔓 {header}This file is ready. Tap Open file to receive it.",
+            [[btn("Open file", f"claimfile:{ident}", "success")], back()],
+        )
+
+    def follow_invite(self, code, sender=None, *, returning=False):
+        """Registration and final credit are two separate steps."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16}", code):
+            raise Notice("This invitation is invalid.")
+        invite = read(invite_key(code), dict)
+        if not invite:
+            raise Notice("This invitation is no longer available.")
+        ident, viewer = invite["file"], invite["viewer"]
+        owner, entry = lookup("f", ident)
+        if owner != invite["owner"]:
+            raise Notice("This invitation is no longer available.")
+        check_access(entry)
+        active = referral_target(entry)
+        eligible = active and self.uid not in (viewer, owner)
+        if sender:
+            claim = record_user_activity(sender, invite_code=code if eligible else None)
+        else:
+            claim = read(claim_key(self.uid), dict)
+        rows = [[btn("View file", f"claimfile:{ident}", "primary")], back()]
+        if not active:
+            if returning:
+                raise Notice("This referral goal was turned off.")
+            return self.show("Referrals are off for this file. You can open the original link.", rows)
+        if self.uid in (viewer, owner):
+            return self.show("You can’t count yourself as a referral.", rows)
+        if not claim or claim.get("code") != code:
+            return self.show(
+                "Only first-time users who start the bot with this link can count. No referral was added.",
+                rows,
+            )
+        if claim.get("credited_at"):
+            return self.show("This invitation was already verified. It counts once.", rows)
+        missing = verify_referral(self.user_id, code, invite)
+        if missing:
+            return self.join_screen(missing, invite_code=code)
+        self.show(
+            "<b>✓ All 3 memberships verified</b>\n\nYour referral was counted. "
+            "If you want the file too, you’ll need to meet its own unlock goal.",
+            rows,
+        )
+
+    def verify_pending(self):
+        claim = read(claim_key(self.uid), dict)
+        if not claim:
+            raise Notice("No invite is waiting for verification. Open your friend’s invitation link first.")
+        return self.follow_invite(claim["code"])
 
     def settings(self, mode, kind, ident, value=None):
         owner, entry = lookup(kind, ident)
@@ -1473,7 +1742,10 @@ class Vault:
             raise Notice("Shared link delivery is paused. Try this link later. No view was used.")
         kind, ident = ("b", payload[6:]) if payload.startswith("batch_") else ("f", payload)
         owner = owner_for(kind, ident)
-        entry, view = reserve_view(kind, owner, ident, self.user_id)
+        try:
+            entry, view = reserve_view(kind, owner, ident, self.user_id)
+        except ReferralRequired:
+            return self.referral_progress(ident)
         if kind == "f":
             result = deliver_file(self.chat_id, entry)
             if not result.get("ok"):
@@ -1840,6 +2112,8 @@ class Vault:
             "<code>/adminfiles USER_ID</code>\n<code>/adminbatches USER_ID</code>\n"
             "<code>/linkviewers ID</code>\n<code>/setexpiry ID 2h</code> · <code>/removeexpiry ID</code>\n"
             "<code>/setviews ID 5</code> · <code>/removeviews ID</code>\n\n"
+            "<code>/referral ID 5</code> · <code>/referral ID off</code>\n"
+            "Referrals need confirmed membership in all three chats even if general join checks are off.\n\n"
             "<b>Posts</b>\n/studio · Private composer\n/post · Title and message\n"
             "<code>/newtext Message</code> · Share a note\n"
             "<code>/broadcast Message</code> · Review a broadcast",
@@ -1915,6 +2189,8 @@ class Vault:
             body += f"\nExpires {date_label(entry['expires_at'])} UTC"
         if entry.get("view_limit"):
             body += "\nThis link has a view limit."
+        if kind == "f" and (goal := referral_target(entry)):
+            body += f"\nUnlock with {goal} verified referrals. Each new user must join all three chats."
         # No callback controls or private IDs on a forwardable post.
         result = send_post(
             self.chat_id, title, body, rich=self.options["rich"], rows=[[url_btn(button, link)]], link=link
@@ -2014,6 +2290,16 @@ class Vault:
             raise Notice("That button has expired. Reopen the menu.")
         data = normalize_action(data)
         match data.split(":"):
+            case ["referral", ident]:
+                self.referral_settings(ident)
+            case ["referral", ident, value]:
+                self.referral_settings(ident, value)
+            case ["progress", ident]:
+                self.referral_progress(ident)
+            case ["unlocks", page]:
+                self.unlock_list(number(page))
+            case ["claimfile", ident]:
+                self.receive(ident)
             case ["settings"]:
                 self.control_panel()
             case ["switch", name, value]:
@@ -2172,6 +2458,16 @@ class Vault:
             return self.action(name)
         if name == "search":
             return self.search(body)
+        if name in ("referral", "referrals", "ref"):
+            if not args:
+                return self.library("f")
+            if len(args) > 2:
+                raise Notice("Use /referral followed by a file ID and 3, 5, 7, 10, on or off.")
+            if args[0].startswith("batch_"):
+                raise Notice("Referrals apply to individual files only.")
+            return self.referral_settings(args[0], args[1].lower() if len(args) == 2 else None)
+        if name == "progress":
+            return self.referral_progress(args[0]) if args else self.unlock_list()
         if name == "clear":
             return self.confirm_delete("all")
         if name in ("editbatch", "contents", "addbatch"):
@@ -2292,6 +2588,22 @@ class Vault:
             if mention and mention != get_me_username().lower():
                 return
             body = parts[1] if len(parts) > 1 else ""
+        # Referrals have an independent, stricter membership check. The
+        # ordinary access gate accepts pending requests in some of the chats.
+        if command == "start" and (match := INVITE_PATTERN.fullmatch(body)):
+            return self.follow_invite(match[1], sender=message["from"])
+        if command == "verify":
+            record_user_activity(message["from"])
+            return self.verify_pending()
+        if command == "start" and not body:
+            claim = read(claim_key(self.uid), dict)
+            if claim and not claim.get("credited_at"):
+                # An expired, disabled or deleted invite must not trap /start.
+                # /verify still reports the specific reason to the invitee.
+                with suppress(Notice):
+                    result = self.follow_invite(claim["code"], returning=True)
+                    record_user_activity(message["from"])
+                    return result
         media = any(message.get(kind) for kind in MEDIA)
         missing = self.required_memberships()
         can_upload = self.options["uploads"] or self.admin
@@ -2326,6 +2638,8 @@ class Vault:
     def handle_callback(self, data):
         if self.chat_id != self.user_id or data == "noop":
             return
+        if isinstance(data, str) and data.startswith("checkref:"):
+            return self.follow_invite(data.removeprefix("checkref:"))
         missing = self.required_memberships()
         if missing:
             return self.join_screen(missing)
@@ -2441,7 +2755,8 @@ def webhook():
             return jsonify(ok=True)
     if isinstance(callback, dict) and callback.get("id"):
         # Acknowledge before any membership checks or storage round trips.
-        answer_callback(callback["id"], "Checking access…" if callback.get("data") == "checkjoin" else None)
+        verify = str(callback.get("data", "")).startswith(("checkjoin", "checkref:"))
+        answer_callback(callback["id"], "Checking access…" if verify else None)
     if not any(isinstance(update.get(k), dict) for k in ("message", "callback_query", "chat_join_request")):
         return jsonify(ok=True)
     try:
