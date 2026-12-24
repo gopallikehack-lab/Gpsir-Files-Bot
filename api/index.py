@@ -315,6 +315,17 @@ def esc(s):
     return html.escape(str(s), quote=False)
 
 
+_SERIF_ITALIC = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+    "𝐴𝐵𝐶𝐷𝐸𝐹𝐺𝐻𝐼𝐽𝐾𝐿𝑀𝑁𝑂𝑃𝑄𝑅𝑆𝑇𝑈𝑉𝑊𝑋𝑌𝑍𝑎𝑏𝑐𝑑𝑒𝑓𝑔ℎ𝑖𝑗𝑘𝑙𝑚𝑛𝑜𝑝𝑞𝑟𝑠𝑡𝑢𝑣𝑤𝑥𝑦𝑧",
+)
+
+
+def serif_label(text):
+    """Style display labels only. Keep filenames, IDs, captions and URLs literal."""
+    return esc(text.translate(_SERIF_ITALIC))
+
+
 def short(text, limit=28):
     text = " ".join(str(text or "Untitled").split()) or "Untitled"
     if len(text) <= limit:
@@ -1323,24 +1334,48 @@ class Vault:
         page = next(i for i, item in enumerate(reversed(records)) if item[field] == ident) // 6
         link = share_link(kind, ident)
         name = esc(short(label(kind, entry), 130))
-        text = (f"<b>{esc(banner)}</b>\n\n" if banner else "") + f"{icon(kind, entry)} <b>{name}</b>\n"
-        if kind == "f":
-            size = "Text note" if entry.get("type") == "text" else format_size(entry.get("file_size"))
-            text += f"{size}   ·   "
-            note = entry.get("content") or entry.get("caption")
-            if note:
-                text += f"<code>{esc(ident)}</code>\n{esc(short(note, 200))}\n"
-            else:
-                text += f"<code>{esc(ident)}</code>\n"
-        else:
-            text += f"{count_label(entry['files'], 'file', 'files')}   ·   <code>{esc(ident)}</code>\n"
         views = entry.get("view_count", 0)
         limit = entry.get("view_limit") or "∞"
         expiry = date_label(entry["expires_at"]) + " UTC" if entry.get("expires_at") else "Never"
-        status = "Expired" if expired(entry) else "Limit reached" if limited(entry) else "Active"
-        text += (
-            f"\n<b>{status}</b>   ·   {views} / {limit} views\nExpires   {expiry}\n\n<code>{esc(link)}</code>"
-        )
+        if expired(entry):
+            marker, status = "🔴", "Expired"
+        elif limited(entry):
+            marker, status = "🟠", "Limit reached"
+        else:
+            marker, status = "🟢", "Active"
+
+        if kind == "f" and entry.get("type") != "text":
+            size = format_size(entry["file_size"]) if entry.get("file_size") else serif_label("Unavailable")
+            if not entry.get("expires_at"):
+                expiry = serif_label("Never")
+            text = f"<b>{serif_label(banner)}</b>\n──────────────\n" if banner else ""
+            text += (
+                f"<blockquote>{icon(kind, entry)} <b>{name}</b>\n"
+                f"{serif_label('Size')}  ·  {size}\n"
+                f"{serif_label('File ID')}  ·  {esc(ident)}</blockquote>\n\n"
+            )
+            caption = str(entry.get("caption") or "").strip()
+            if caption:
+                # Keep line breaks and leave room for the file details and URL.
+                if utf16_len(caption) > 3200:
+                    caption = next(split_text(caption, 3199)).rstrip() + "…"
+                expand = " expandable" if len(caption) > 160 or caption.count("\n") >= 3 else ""
+                text += f"{serif_label('Caption')}\n<blockquote{expand}>{esc(caption)}</blockquote>\n\n"
+            text += (
+                f"{marker} {serif_label(status)}   ·   {views} / {limit} {serif_label('views')}\n"
+                f"🕒 {serif_label('Expires')}  ·  {expiry}\n\n"
+                f"🔗 {serif_label('File Link')}\n{esc(link)}"
+            )
+        else:
+            text = (f"<b>{esc(banner)}</b>\n\n" if banner else "") + f"{icon(kind, entry)} <b>{name}</b>\n"
+            if kind == "f":
+                text += f"Text note   ·   <code>{esc(ident)}</code>\n"
+                note = entry.get("content") or entry.get("caption")
+                if note:
+                    text += f"{esc(short(note, 200))}\n"
+            else:
+                text += f"{count_label(entry['files'], 'file', 'files')}   ·   <code>{esc(ident)}</code>\n"
+            text += f"\n<b>{status}</b>   ·   {views} / {limit} views\nExpires   {expiry}\n\n<code>{esc(link)}</code>"
         key = f"{kind}:{ident}"
         rows = [share_row(link)]
         if owner == self.uid:
@@ -2710,7 +2745,7 @@ class Vault:
                     "New uploads are temporarily paused. Your saved files are still available."
                 )
             ident = save_file(self.uid, file_from_message(message))
-            self.details("f", ident, "✓ File saved")
+            self.details("f", ident, "✅ File Saved")
             # A reaction failure must never hide or undo a successful upload.
             react_to_save(message, self.options)
             return
